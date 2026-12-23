@@ -113,3 +113,4 @@ npm run dev:api -w @pipeline/server     # each of these in its own terminal
 npm run dev:worker -w @pipeline/server
 npm run dev -w @pipeline/web            # http://localhost:5173
 ```
+# basepair-workflow
