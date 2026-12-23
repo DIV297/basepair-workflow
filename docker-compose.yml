@@ -1,0 +1,68 @@
+name: pipeline-runner
+
+x-app: &app
+  build: .
+  image: pipeline-runner
+  environment: &environment
+    DATABASE_URL: postgres://postgres:postgres@postgres:5432/pipelines
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: pipelines
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the image's temporary set-up server only accepts socket connections.
+      test: pg_isready -h 127.0.0.1 -U postgres -d pipelines
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: *app
+    command: node server/dist/migrate.js
+    environment:
+      <<: *environment
+      EXAMPLE_HEALTH_URL: http://api:3000/api/health
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    ports:
+      - "${PORT:-3000}:3000"
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *app
+    command: node server/dist/worker.js
+    environment:
+      <<: *environment
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-8}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # docker compose run --rm --build test
+  test:
+    build:
+      context: .
+      target: build
+    profiles: [test]
+    command: npm test
+    environment: *environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
