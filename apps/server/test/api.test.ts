@@ -3,15 +3,23 @@ import type { Server } from "node:http";
 import type { ApiError, PipelineDetail, PipelineSummary, RunDetail } from "@pipeline/shared";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
+import { listenForRunChanges, type RunListener } from "../src/notifications.ts";
+import { EventStream } from "../src/routes/events.ts";
 import { createTestDatabase } from "./database.ts";
 
 let database: Awaited<ReturnType<typeof createTestDatabase>>;
 let server: Server;
 let base: string;
+let listener: RunListener;
 
 beforeAll(async () => {
   database = await createTestDatabase();
-  server = createApp({ pool: database.pool }).listen(0);
+  const events = new EventStream();
+  listener = listenForRunChanges(database.url, {
+    onChange: (event) => events.runChanged(event),
+    onListening: () => events.disconnectAll(),
+  });
+  server = createApp({ pool: database.pool, events }).listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
   base = `http://localhost:${(server.address() as AddressInfo).port}/api`;
 });
@@ -19,6 +27,7 @@ beforeAll(async () => {
 afterAll(async () => {
   server.closeAllConnections();
   server.close();
+  await listener.close();
   await database.drop();
 });
 
@@ -86,4 +95,35 @@ it("answers 404 for unknown and malformed ids", async () => {
 it("answers 400, not 500, for text Postgres cannot store", async () => {
   const response = await request("/pipelines", { name: "a\u0000b", tasks: [simulate("a")] });
   expect(response.status).toBe(400);
+});
+
+/** Reads an event stream until it contains `text` or ends. */
+async function readUntil(response: Response, text: string): Promise<string> {
+  let received = "";
+  const decoder = new TextDecoder();
+  for await (const chunk of response.body!) {
+    received += decoder.decode(chunk, { stream: true });
+    if (received.includes(text)) break;
+  }
+  return received;
+}
+
+it("pushes run changes, and drops browsers after missing some so they resync", async () => {
+  const { body: pipeline } = await request<{ id: string }>("/pipelines", {
+    name: "Live",
+    tasks: [simulate("a")],
+  });
+  const stream = await fetch(`${base}/events`);
+  const { body: run } = await request<{ id: string }>(`/pipelines/${pipeline.id}/runs`, {});
+  const received = await readUntil(stream, run.id);
+  expect(received).toContain("event: run");
+  expect(received).toContain(pipeline.id);
+
+  const second = await fetch(`${base}/events`);
+  await database.pool.query(
+    `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+     WHERE datname = current_database() AND query LIKE 'LISTEN%'`,
+  );
+  // Resolves only because the server ends the stream once it is listening again.
+  await readUntil(second, "never sent");
 });

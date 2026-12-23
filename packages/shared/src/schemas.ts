@@ -3,11 +3,15 @@ import { findCycle } from "./graph.ts";
 
 export const MAX_TASKS = 100;
 
+/** An integer whose every violation, including a blank field, reads the same. */
+const integer = (min: number, max: number, error: string) =>
+  z.number({ error }).int({ error }).min(min, { error }).max(max, { error });
+
 const simulateConfig = z.object({
-  durationMs: z.number().int().min(0).max(600_000),
+  durationMs: integer(0, 600_000, "Must be between 0 and 600 seconds"),
   /** `flaky` fails the first `failAttempts` attempts and then succeeds. */
   outcome: z.enum(["succeed", "fail", "flaky"]),
-  failAttempts: z.number().int().min(1).max(10).default(1),
+  failAttempts: integer(1, 10, "Must be between 1 and 10").default(1),
 });
 
 const httpConfig = z.object({
@@ -19,8 +23,8 @@ const httpConfig = z.object({
 const taskBase = z.object({
   name: z.string().trim().min(1, "Task name is required").max(60),
   dependsOn: z.array(z.string().trim()).max(MAX_TASKS).default([]),
-  maxAttempts: z.number().int().min(1).max(10).default(1),
-  timeoutMs: z.number().int().min(100).max(600_000).default(30_000),
+  maxAttempts: integer(1, 10, "Must be between 1 and 10").default(1),
+  timeoutMs: integer(100, 600_000, "Must be between 0.1 and 600 seconds").default(30_000),
 });
 
 export const taskSchema = z.discriminatedUnion("type", [

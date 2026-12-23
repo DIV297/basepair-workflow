@@ -16,16 +16,16 @@ export interface RunListener {
 
 /**
  * Listens on a dedicated connection and reconnects if it drops. Postgres does
- * not replay missed notifications, so `onReconnect` lets callers resync.
+ * not replay missed notifications, so `onListening` fires on every
+ * (re)connection to let callers resync.
  */
 export function listenForRunChanges(
   connectionString: string,
-  handlers: { onChange(event: RunChangedEvent): void; onReconnect(): void },
+  handlers: { onChange(event: RunChangedEvent): void; onListening(): void },
 ): RunListener {
   let client: pg.Client | undefined;
   let timer: NodeJS.Timeout | undefined;
   let closed = false;
-  let hasConnected = false;
 
   async function connect() {
     const next = new pg.Client({ connectionString, keepAlive: true });
@@ -46,8 +46,7 @@ export function listenForRunChanges(
     try {
       await next.connect();
       await next.query(`LISTEN ${CHANNEL}`);
-      if (hasConnected) handlers.onReconnect();
-      hasConnected = true;
+      handlers.onListening();
     } catch (error) {
       retry(error as Error);
     }
