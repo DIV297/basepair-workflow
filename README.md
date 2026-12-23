@@ -63,7 +63,7 @@ docker compose up --build --scale worker=3
 | A task fails with attempts left | It is retried after 1 s, 2 s, 4 s, up to 30 s |
 | A task fails for good | Everything downstream becomes `skipped`, with the reason. Independent branches continue. The run ends as `failed` |
 | A task hangs | It is stopped at its timeout and counts as a failed attempt |
-| A worker dies | Its lease expires within 15 s, another worker notices, and it counts as a failed attempt |
+| A worker dies | Its lease expires within 15 s, a running worker notices, and it counts as a failed attempt |
 | A worker presumed dead reports back | Its result is rejected, because its lease token no longer matches |
 | Two final tasks finish together | Completions lock the run row, so exactly one of them closes the run |
 
