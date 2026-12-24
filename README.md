@@ -71,13 +71,29 @@ An attempt's result, any skipped tasks and the run's final status are written in
 
 ## Tradeoffs
 
-**Postgres as the queue, not Redis with BullMQ.** Queue and state change together, so they cannot disagree, and there is one less service to run. The cost is polling twice a second and lower peak throughput. I would revisit this at thousands of tasks per second.
+**Postgres as the queue, not a Redis queue.** Pending rows in `task_runs` are the queue. A Redis queue is faster, but the data would then live in two places. If the app crashed after saving a result in Postgres but before adding the next task to Redis, that task would never run. The same is true of other separate queues, such as RabbitMQ.
+
+With one database, a task's result and the tasks it unlocks are saved together, and there is one less service to run. The cost is that workers check for new tasks twice a second, and Postgres handles fewer tasks per second than Redis. If that became a problem, I would add a Redis queue to hand out tasks and keep Postgres as the main record.
 
 **At-least-once when retries are on.** If a worker dies after an HTTP request was sent but before the result was saved, a retry sends it again. Attempts default to 1, so a task is only ever repeated if its author allows it, and those tasks should be idempotent.
 
 **Other branches keep running after a failure.** This saves useful work and shows every problem in one run. The cost is that a doomed run takes longer to end than if it stopped at once.
 
+```
+          ┌─▶ Unit tests ❌ ──▶ Deploy (skipped) ──▶ Notify team (skipped)
+Build ✅ ─┤
+          └─▶ Build docs ✅ ──▶ Publish docs ✅
+```
+
 **Server-Sent Events, not WebSockets.** Updates only flow to the browser, and SSE reconnects by itself. Events say *what* changed rather than carrying the new state, so a missed or out-of-order event cannot show wrong data. The cost is an extra request per change. The UI also refetches on reconnect and polls every 5 s during active runs.
+
+Our code sends the notification itself, in exactly three places:
+
+| When | Tables changed | Code |
+|---|---|---|
+| You click **Run** | `runs` and `task_runs` get new rows | `queueRun` in `store.ts` |
+| A worker claims a task | `task_runs`, and `runs` if it is the first task | `claimTask` in `claim.ts` |
+| A task attempt ends (success, retry, failure or crash recovery) | `task_runs`, and `runs` if it is the last task | `completeTask` in `complete.ts` |
 
 **Plain SQL, not an ORM.** The locking queries are the core of the system and easier to review as written. The cost is that row types are declared by hand.
 
@@ -113,4 +129,3 @@ npm run dev:api -w @pipeline/server     # each of these in its own terminal
 npm run dev:worker -w @pipeline/server
 npm run dev -w @pipeline/web            # http://localhost:5173
 ```
-# basepair-workflow
